@@ -1,2 +1,4 @@
 dist/
 __pycache__/
+workplans/*/*/output.patch
+workplans/*/*/COMMIT_MSG
