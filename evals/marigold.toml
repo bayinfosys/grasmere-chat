@@ -1,6 +1,6 @@
 [application]
 name = "evals"
-description = "Runs a fixed set of Welsh prompts against each Grasmere model and stock Gemma 4, and writes the answers side by side with time and repetition measures."
+description = "Runs a fixed set of Welsh prompts against each Grasmere model and stock Gemma 4, scores each answer against its prompt's checks, and writes the answers side by side with the scores, time and repetition."
 models_yaml = ["models.yaml"]
 
 [application.urls]

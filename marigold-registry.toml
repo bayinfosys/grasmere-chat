@@ -4,6 +4,6 @@ description = "Welsh and Celtic-language chat and evaluation on Marigold, with t
 
 [registry.urls]
 source = "https://github.com/bayinfosys/grasmere-chat"
-registry = "https://grasmere-chat.marigold.run"
+registry = "https://grasmere.marigold.run"
 model = "https://huggingface.co/jonpojonpo/Grasmere-E4B"
 maintainer = "https://www.bayis.co.uk"

@@ -9,10 +9,14 @@ because the worker keeps one model loaded and a switch reloads it.
 Writes to /outputs:
 
     results.jsonl   one line per model and prompt, written as it arrives
-    summary.md      one row per model: answered, failed, time, tokens,
-                    repetition, loops
-    answers.md      every answer, grouped by prompt, for a Welsh speaker
-                    to read and compare
+    summary.md      one row per model: answered, failed, checks, time,
+                    tokens, repetition, loops; and checks per group
+    answers.md      every answer, grouped by prompt, with its checks, for
+                    a Welsh speaker to read and compare
+
+A prompt may declare checks in an `expect` list; each answer is scored
+against them. The scores are reported, and the exit code says only
+whether every request was answered.
 
 Requests are deterministic for a given model, prompt and settings, so
 running it again returns cached answers at once; change a setting to
@@ -170,6 +174,67 @@ def looped(text: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# checks
+# ---------------------------------------------------------------------------
+
+def check_contains(answer: str, wanted: list[str]) -> tuple[bool, str]:
+    """Passes when the answer holds any of the words, case-insensitive."""
+    text = answer.lower()
+    found = [w for w in wanted if w.lower() in text]
+    return bool(found), f"found {', '.join(found)}" if found else f"none of {', '.join(wanted)}"
+
+
+# Common Welsh function words: their share of an answer's words says
+# whether it is in Welsh. English text scores near 0; plain Welsh prose,
+# 0.25 or more.
+# Words that are also English, such as "i", "a", "am" and "hi", are
+# left out.
+WELSH_WORDS = frozenset("""
+    yn y yr yng ym ac mae ydy ydw ydych ydyn roedd oedd bydd rydw rydych
+    rydyn dw wyt ei eu ar gyda gan mewn ond neu hefyd fel pan beth sut
+    pwy ble nid na chi ni fi fy dy ein eich fe fo hwn hon yma yna sy
+    sydd wedi bod yw oes ddim iawn da bore nos diolch
+""".split())
+
+
+def welsh_share(text: str) -> float:
+    """The share of the text's words that are Welsh function words."""
+    tokens = words(text)
+    return round(sum(t in WELSH_WORDS for t in tokens) / len(tokens), 3) if tokens else 0.0
+
+
+def check_welsh(answer: str, threshold: float) -> tuple[bool, str]:
+    """Passes when the answer's Welsh share reaches the threshold."""
+    share = welsh_share(answer)
+    return share >= threshold, f"Welsh share {share} (threshold {threshold})"
+
+
+CHECKS = {
+    "contains": check_contains,
+    "welsh": check_welsh,
+}
+
+
+def run_checks(answer: str, expect: list[dict]) -> list[dict]:
+    """Each check a prompt declares, applied to one answer.
+
+    A check is a one-key object: its kind and its argument, such as
+    {"contains": ["Caerdydd"]}. An unknown kind fails, naming itself.
+    """
+    results = []
+
+    for check in expect:
+        (kind, argument), = check.items()
+        if kind not in CHECKS:
+            results.append({"kind": kind, "passed": False, "detail": f"unknown check '{kind}'"})
+            continue
+        passed, detail = CHECKS[kind](answer, argument)
+        results.append({"kind": kind, "passed": passed, "detail": detail})
+
+    return results
+
+
+# ---------------------------------------------------------------------------
 # reports
 # ---------------------------------------------------------------------------
 
@@ -178,14 +243,22 @@ def mean(values: list) -> str:
     return f"{sum(values) / len(values):.2f}" if values else "-"
 
 
+def checks_cell(rows: list[dict]) -> str:
+    """Passed of checked, over the rows' answered prompts."""
+    checked = sum(r.get("checked", 0) for r in rows if r["ok"])
+    passed = sum(r.get("passed", 0) for r in rows if r["ok"])
+    return f"{passed}/{checked}" if checked else "-"
+
+
 def write_summary(rows: list[dict], models: list[str], path: Path) -> None:
+    groups = list(dict.fromkeys(r["group"] for r in rows))
     lines = [
         "# Summary",
         "",
         f"Temperature {TEMPERATURE}, top_p {TOP_P}, max_tokens {MAX_TOKENS} unless a prompt sets its own.",
         "",
-        "| Model | Answered | Failed | Mean seconds | Mean output tokens | Mean repetition | Loops |",
-        "|---|---|---|---|---|---|---|",
+        "| Model | Answered | Failed | Checks | Mean seconds | Mean output tokens | Mean repetition | Loops |",
+        "|---|---|---|---|---|---|---|---|",
     ]
 
     for model in models:
@@ -193,6 +266,7 @@ def write_summary(rows: list[dict], models: list[str], path: Path) -> None:
         good = [r for r in mine if r["ok"]]
         lines.append(
             f"| `{model}` | {len(good)} | {len(mine) - len(good)} "
+            f"| {checks_cell(mine)} "
             f"| {mean([r['seconds'] for r in good])} "
             f"| {mean([r.get('completion_tokens') for r in good])} "
             f"| {mean([r['repetition'] for r in good])} "
@@ -201,6 +275,20 @@ def write_summary(rows: list[dict], models: list[str], path: Path) -> None:
 
     lines += [
         "",
+        "## Checks by group",
+        "",
+        "| Model | " + " | ".join(groups) + " |",
+        "|---|" + "---|" * len(groups),
+    ]
+
+    for model in models:
+        mine = [r for r in rows if r["model"] == model]
+        cells = [checks_cell([r for r in mine if r["group"] == g]) for g in groups]
+        lines.append(f"| `{model}` | " + " | ".join(cells) + " |")
+
+    lines += [
+        "",
+        "Checks are passed of checked, over answered prompts that declare checks.",
         "Repetition is the share of 4-word sequences that repeat an earlier one.",
         f"A loop is any {LOOP_WORDS}-word sequence appearing {LOOP_COUNT} or more times.",
         "",
@@ -229,6 +317,11 @@ def write_answers(rows: list[dict], prompts: list[dict], models: list[str], path
                 lines.append(f"_{row['seconds']} s, {row.get('completion_tokens')} tokens, repetition {row['repetition']}{note}_")
                 lines.append("")
                 lines.append(row["answer"].strip())
+                if row.get("checks"):
+                    lines.append("")
+                    for check in row["checks"]:
+                        mark = "pass" if check["passed"] else "FAIL"
+                        lines.append(f"- {mark} `{check['kind']}`: {check['detail']}")
             lines.append("")
 
     path.write_text("\n".join(lines), encoding="utf-8")
@@ -264,7 +357,11 @@ def main() -> int:
                 if row["ok"]:
                     row["repetition"] = repetition(row["answer"])
                     row["looped"] = looped(row["answer"])
+                    row["checks"] = run_checks(row["answer"], prompt.get("expect", []))
+                    row["checked"] = len(row["checks"])
+                    row["passed"] = sum(c["passed"] for c in row["checks"])
                     log(f"  {prompt['id']:<16} {row['seconds']:>8.1f} s  repetition {row['repetition']}"
+                        + (f"  checks {row['passed']}/{row['checked']}" if row["checked"] else "")
                         + ("  LOOP" if row["looped"] else ""))
                 else:
                     log(f"  {prompt['id']:<16} failed: {row['error']}")

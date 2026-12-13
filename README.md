@@ -7,14 +7,23 @@ Gemma 4 E4B fine-tuned for Welsh, Irish, Scottish Gaelic and Scots.
 | Application | Directory | What it does |
 |---|---|---|
 | `chat` | [chat](chat/) | chat with the Grasmere models through Open WebUI |
-| `evals` | [evals](evals/) | the same Welsh prompts to each Grasmere model and stock Gemma 4, answers side by side |
+| `evals` | [evals](evals/) | the same Welsh prompts to each Grasmere model and stock Gemma 4, scored and side by side |
 
 The names are deliberately those of applications in other registries,
 such as `chat` in [marigold-examples](https://examples.marigold.run):
 a host with both registries resolves `chat` to whichever it lists
 first.
 
-The registry is published at `https://grasmere-chat.marigold.run`.
+The registry is published at `https://grasmere.marigold.run`.
+
+## Installing from the registry
+
+```sh
+marigold registry add https://grasmere.marigold.run/
+marigold application install chat
+marigold cache populate chat
+marigold application start chat               # Open WebUI at http://localhost:3000
+```
 
 ## Running from this repository
 
